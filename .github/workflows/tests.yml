@@ -1,0 +1,104 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feat/**']
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+
+      - name: Allow Chromium sandbox
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Python dependencies
+        run: python -m pip install -r requirements-render.txt
+
+      - name: Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Measurement tests
+        run: python tests/test_helpers.py
+
+      - name: Standalone verifier tests
+        run: python tests/test_r2v_check.py -v
+
+  resvg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install resvg
+        run: |
+          set -euo pipefail
+          curl -fsSL -o resvg.tar.gz \
+            https://github.com/RazrFalcon/resvg/releases/download/v0.50.0/resvg-linux-x86_64.tar.gz
+          tar -xzf resvg.tar.gz
+          install -m 0755 resvg "$RUNNER_TEMP/resvg"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/resvg" -V
+
+      - name: Python dependencies
+        run: python -m pip install -r requirements-core.txt
+
+      - name: Standalone verifier tests with resvg
+        run: python tests/test_r2v_check.py -v
+
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+
+      - name: Allow Chromium sandbox
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Python dependencies
+        run: python -m pip install -r requirements-render.txt -r requirements-cfvx.txt
+
+      - name: Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Acceptance matrix
+        run: python tests/acceptance.py --out "$RUNNER_TEMP/acceptance" --matrix
+
+      - name: Assert 96 render profiles
+        run: |
+          python - <<'PY'
+          import json, os
+          path = os.path.join(os.environ['RUNNER_TEMP'], 'acceptance', 'acceptance.json')
+          summary = json.load(open(path, encoding='utf-8'))
+          matrix = summary['matrix']
+          assert matrix['count'] == 96, matrix
+          print('matrix count:', matrix['count'])
+          print('route max difference:', matrix['route_max_difference'])
+          PY

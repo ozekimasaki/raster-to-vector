@@ -135,16 +135,46 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(any(r.startswith('raster_unreadable')
                             for r in report['reasons']))
 
-    def test_resvg_is_unverified_and_never_renders(self):
+    def test_unverified_resvg_never_renders(self):
         svg, raster = make_pair(self.dir)
-        with mock.patch('r2v_lib.render.render',
-                        side_effect=AssertionError('must not render')):
+        caps = Capabilities(('transparent', 'white', 'black', 'color'),
+                            ('inline',), True, True, False)
+        probe = Probe('resvg', False, False, None,
+                      'resvg binary not found', caps)
+        adapter = mock.Mock()
+        adapter.probe.return_value = probe
+        with mock.patch('r2v_check.api.get_adapter', return_value=adapter), \
+                mock.patch('r2v_lib.render.render',
+                           side_effect=AssertionError('must not render')):
             report, code = verify(svg, raster, artifacts=self.dir / 'a',
                                   renderer='resvg')
         self.assertEqual((report['verdict'], code), ('indeterminate', 2))
         self.assertFalse(report['renderer']['verified'])
+        self.assertTrue(any(r.startswith('renderer_unavailable')
+                            for r in report['reasons']))
         self.assertIn('plus_lighter', report['renderer']['capabilities'])
-        self.assertFalse(report['renderer']['capabilities']['plus_lighter'])
+
+    def test_resvg_without_plus_lighter_is_indeterminate(self):
+        svg = self.dir / 'blend.svg'
+        svg.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" '
+            'viewBox="0 0 8 8"><rect width="8" height="8" fill="#808080" '
+            'style="mix-blend-mode:plus-lighter"/></svg>', encoding='utf-8')
+        raster = self.dir / 'blend.png'
+        Image.new('RGBA', (8, 8), '#ffffff').save(raster)
+        caps = Capabilities(('transparent', 'white', 'black', 'color'),
+                            ('inline',), True, True, False)
+        probe = Probe('resvg', True, True, '0.44.0', None, caps)
+        adapter = mock.Mock()
+        adapter.probe.return_value = probe
+        with mock.patch('r2v_check.api.get_adapter', return_value=adapter), \
+                mock.patch('r2v_lib.render.render',
+                           side_effect=AssertionError('must not render')):
+            report, code = verify(svg, raster, artifacts=self.dir / 'a',
+                                  renderer='resvg')
+        self.assertEqual((report['verdict'], code), ('indeterminate', 2))
+        self.assertTrue(any(r.startswith('renderer_unsupported')
+                            for r in report['reasons']))
 
     def test_input_hashes_track_files(self):
         svg, raster = make_pair(self.dir)
@@ -223,7 +253,7 @@ class CliTests(unittest.TestCase):
         caps = Capabilities(('transparent', 'white', 'black', 'color'),
                             ('inline',), True, True, False)
         probes = [Probe('chromium', True, True, '1', None, caps),
-                  Probe('resvg', False, False, None, 'stub', caps)]
+                  Probe('resvg', False, False, None, 'unverified self-test', caps)]
         out = io.StringIO()
         with mock.patch('r2v_check.render.probe_all', return_value=probes), \
                 contextlib.redirect_stdout(out):
@@ -233,7 +263,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual([p['name'] for p in payload['renderers']],
                          ['chromium', 'resvg'])
         self.assertFalse(payload['renderers'][1]['verified'])
-        self.assertIn('stub', payload['renderers'][1]['reason'])
+        self.assertIn('unverified self-test',
+                      payload['renderers'][1]['reason'])
 
     def test_worker_main_is_importable(self):
         env = {**os.environ, 'PYTHONPATH': str(ROOT / 'scripts')}
@@ -309,11 +340,79 @@ class AtomicWriteTests(unittest.TestCase):
             self.assertFalse((Path(td) / 'report.json.tmp').exists())
 
 
+class ResvgTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = get_adapter('resvg').probe()
+        if not cls.probe.verified:
+            raise unittest.SkipTest(
+                f'resvg not verified on this host: {cls.probe.reason}')
+
+    def test_cli_measures_with_resvg(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            svg, raster = make_pair(root, size=32, color='#c4354d')
+            report, code = verify(
+                svg, raster, artifacts=root / 'a', renderer='resvg',
+                thresholds={'premultiplied_rgb_mae': 0.02,
+                            'silhouette_iou': 0.95})
+            self.assertEqual(code, 0, report['reasons'])
+            self.assertEqual(report['renderer']['name'], 'resvg')
+            self.assertEqual(report['renderer']['version'], self.probe.version)
+            self.assertTrue((root / 'a' / 'render' / 'render.png').is_file())
+            self.assertEqual(set(report['renderer']['capabilities']),
+                             {'backgrounds', 'routes', 'scale', 'phase',
+                              'plus_lighter'})
+
+    def test_scale_phase_and_background_are_applied(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            svg = root / 'half.svg'
+            svg.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
+                'viewBox="0 0 16 16"><rect width="8" height="8" '
+                'fill="#336699"/></svg>', encoding='utf-8')
+            meta = get_adapter('resvg').render(
+                svg, root / 'render', scale=2., phase=(0.5, 0.5),
+                background='white')
+            self.assertEqual((meta['width'], meta['height']), (32, 32))
+            with Image.open(root / 'render' / 'render.png') as rendered:
+                self.assertEqual(rendered.size, (32, 32))
+                rgba = rendered.convert('RGBA')
+                self.assertEqual(rgba.getpixel((31, 31)), (255, 255, 255, 255))
+                self.assertEqual(rgba.getpixel((10, 10)), (51, 102, 153, 255))
+
+    def test_plus_lighter_matches_chromium_when_measured(self):
+        if not self.probe.capabilities.plus_lighter:
+            self.skipTest('this resvg build did not reproduce plus-lighter')
+        chromium = get_adapter('chromium').probe()
+        if not chromium.verified:
+            self.skipTest('chromium not verified on this host')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            svg = root / 'blend.svg'
+            svg.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
+                'viewBox="0 0 16 16">'
+                '<rect width="16" height="16" fill="#c4354d" '
+                'style="mix-blend-mode:plus-lighter"/>'
+                '<rect x="4" y="4" width="12" height="12" fill="#2469c8" '
+                'style="mix-blend-mode:plus-lighter"/></svg>', encoding='utf-8')
+            get_adapter('chromium').render(svg, root / 'ref')
+            report, code = verify(
+                svg, root / 'ref' / 'render.png', artifacts=root / 'a',
+                renderer='resvg',
+                thresholds={'premultiplied_rgb_mae': 0.02})
+            self.assertEqual(code, 0, report['reasons'])
+            self.assertTrue(report['svg']['plus_lighter'])
+            self.assertTrue(report['renderer']['capabilities']['plus_lighter'])
+
+
 class RealRendererEquality(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.verified = {}
-        for name in ('chromium', 'cairosvg'):
+        for name in ('chromium', 'cairosvg', 'resvg'):
             try:
                 cls.verified[name] = get_adapter(name).probe().verified
             except Exception:
