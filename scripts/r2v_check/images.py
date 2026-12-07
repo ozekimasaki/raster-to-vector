@@ -98,6 +98,53 @@ def _median_cut_palette(sampled, n_colors):
 
 
 SATURATION_STRATUM_MIN = 48
+HUE_BIN_COUNT = 12
+
+
+def _hue_degrees(rgb):
+    """HSV hue in degrees for an Nx3 float array (0..255 channel scale)."""
+    mx = rgb.max(axis=1)
+    mn = rgb.min(axis=1)
+    chroma = mx - mn
+    safe = np.where(chroma > 0, chroma, 1.0)
+    r, g, b = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+    hue = np.zeros(len(rgb))
+    m = mx == r
+    hue[m] = ((g[m] - b[m]) / safe[m]) % 6
+    m = mx == g
+    hue[m] = (b[m] - r[m]) / safe[m] + 2
+    m = mx == b
+    hue[m] = (r[m] - g[m]) / safe[m] + 4
+    return (hue * 60.0) % 360.0
+
+
+def _vivid_hue_floor(pixels, max_slots):
+    """Reserve one slot per populated hue family, ranked by area x saturation.
+
+    Volume-proportional median cut answers "which colours occupy the most
+    pixels", so a small strong accent inside a large saturated family (brown
+    hair, skin) loses every slot. Hue bins with at least ``floor`` samples are
+    ranked by sample count times mean saturation -- area and chroma together --
+    and the top ``max_slots`` keep a representative median colour. The
+    remaining vivid slots still go through median cut.
+    """
+    if max_slots <= 0 or len(pixels) == 0:
+        return np.empty((0, 3), dtype=np.uint8)
+    rgb = pixels.astype(np.float64)
+    sat = rgb.max(axis=1) - rgb.min(axis=1)
+    bins = (_hue_degrees(rgb) // (360.0 / HUE_BIN_COUNT)).astype(int) % HUE_BIN_COUNT
+    floor = max(64, int(np.ceil(len(pixels) * 0.002)))
+    ranked = []
+    for k in range(HUE_BIN_COUNT):
+        member = bins == k
+        count = int(member.sum())
+        if count < floor:
+            continue
+        ranked.append((count * float(sat[member].mean()), k, member))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    keep = [np.rint(np.median(pixels[member], axis=0)).astype(np.uint8)
+            for _score, _k, member in ranked[:max_slots]]
+    return np.vstack(keep) if keep else np.empty((0, 3), dtype=np.uint8)
 
 
 def propose(path, out, colors, frame=None):
@@ -120,9 +167,15 @@ def propose(path, out, colors, frame=None):
         vivid = sat >= SATURATION_STRATUM_MIN
         if colors >= 8 and int(vivid.sum()) >= 64 and int((~vivid).sum()) >= 64:
             n_vivid = max(4, min(colors - 4, int(np.ceil(colors * 0.35))))
-            palette = np.vstack([_median_cut_palette(sampled[vivid], n_vivid),
-                                 _median_cut_palette(sampled[~vivid], colors - n_vivid)])
-            quantizer = 'stratified_saturation'
+            vivid_pixels = sampled[vivid]
+            floor = _vivid_hue_floor(vivid_pixels, n_vivid // 2)
+            parts = [floor] if len(floor) else []
+            remaining = n_vivid - len(floor)
+            if remaining > 0:
+                parts.append(_median_cut_palette(vivid_pixels, remaining))
+            palette = np.vstack(parts + [_median_cut_palette(sampled[~vivid], colors - n_vivid)])
+            quantizer = 'stratified_saturation_hue_floor'
+            meta['palette_reserved_hues'] = int(len(floor))
         else:
             palette = _median_cut_palette(sampled, colors)
         # Explicit nearest RGB mapping, chunked to avoid H*W*K allocation.

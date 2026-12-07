@@ -18,6 +18,7 @@ from r2v_lib.mosaic.compose import compose_svg, reversal_pairs_match, shared_bou
 from r2v_lib.mosaic.faces import area_matches_pixels, build_from_labels, rasterize_faces
 from r2v_lib.mosaic.fit import fit_graph, oriented
 from r2v_lib.mosaic.graph import contour_points
+from r2v_lib.mosaic.io import mosaic_draft
 from r2v_lib.svg import inspect, path_segments
 from r2v_lib.render import render
 
@@ -348,6 +349,95 @@ class MergeNearbyPaints(unittest.TestCase):
         out, _, info = merge_nearby_paints(labels, paints, 5)
         self.assertEqual(out.tolist(), [[0, 1]])
         self.assertEqual(info['labels_merged'], 0)
+
+
+class PaletteAllocation(unittest.TestCase):
+    """Vivid hue-family floor keeps small accents out of the neutral mass."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='r2v palette ')
+        self.dir = Path(self.temp.name)
+
+    def tearDown(self): self.temp.cleanup()
+
+    def test_small_vivid_accents_survive_median_cut(self):
+        # A large *saturated* brown family plus a neutral grey block, with three
+        # tiny vivid accents (1024 px each). Median cut alone spends every vivid
+        # slot on browns; the hue floor must keep one slot per accent family.
+        rng = np.random.default_rng(7)
+        h = w = 240
+        base = np.empty((h, w, 3), np.float64)
+        base[:, :168] = (118, 72, 52)
+        base[:, 168:] = (128, 128, 128)
+        checker = np.indices((h, w))
+        base[(checker.sum(axis=0) % 2 == 0) & (checker[1] < 168)] = (108, 64, 46)
+        base += rng.integers(-3, 4, (h, w, 3))
+        accents = [(60, 124, 196), (243, 185, 26), (40, 112, 104)]
+        for i, color in enumerate(accents):
+            for j in range(4):                       # 4 blocks x 16x16 = 1024 px each
+                y, x = 20 + 55 * i, 15 + 34 * j
+                base[y:y + 16, x:x + 16] = color
+        arr = np.zeros((h, w, 4), np.uint8)
+        arr[:, :, :3] = np.clip(np.rint(base), 0, 255).astype(np.uint8)
+        arr[:, :, 3] = 255
+        src = self._png_from(arr, 'accents.png')
+        meta = propose(src, self.dir / 'pal', 22)
+        self.assertEqual(meta['quantizer'], 'stratified_saturation_hue_floor')
+        self.assertGreaterEqual(meta['palette_reserved_hues'], 3)
+        palette = np.array(meta['palette_rgb'], np.int32)
+        for color in accents:
+            gap = np.abs(palette - np.array(color)).max(axis=1).min()
+            self.assertLessEqual(int(gap), 12, f'{color} lost, nearest palette gap {gap}')
+
+    def _png_from(self, arr, name):
+        p = self.dir / name
+        Image.fromarray(arr).save(p)
+        return p
+
+
+class MergeToggleContract(unittest.TestCase):
+    """--merge-colors 0 must equal a build where merging is switched off."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='r2v merge0 ')
+        self.dir = Path(self.temp.name)
+
+    def tearDown(self): self.temp.cleanup()
+
+    def _fixture(self):
+        arr = np.zeros((8, 8, 4), np.uint8)
+        arr[:, :, :3] = (100, 100, 100)
+        arr[:, 4:, :3] = (101, 100, 100)
+        arr[:, :, 3] = 255
+        src = self.dir / 'near.png'
+        Image.fromarray(arr).save(src)
+        labels = np.zeros((8, 8), np.int32)
+        labels[:, 4:] = 1
+        np.save(self.dir / 'labels.npy', labels)
+        palette = self.dir / 'palette.json'
+        palette.write_text(json.dumps({'palette_rgb': [[100, 100, 100], [101, 100, 100]]}))
+        return src, self.dir / 'labels.npy', palette
+
+    def test_zero_equals_identity_merge(self):
+        src, labels, palette = self._fixture()
+        off = mosaic_draft(src, self.dir / 'off', from_labels=labels, palette=palette, merge_colors=0)
+        identity = lambda lab, paints, n: (
+            lab, paints, {'groups': len(paints), 'labels_merged': 0, 'pixels_removed': 0})
+        with patch('r2v_lib.mosaic.io.merge_nearby_paints', identity):
+            on_but_noop = mosaic_draft(src, self.dir / 'noop', from_labels=labels, palette=palette,
+                                       merge_colors=2)
+        self.assertEqual((self.dir / 'off/candidate.svg').read_bytes(),
+                         (self.dir / 'noop/candidate.svg').read_bytes())
+        self.assertEqual(off['merged_labels'], 0)
+        self.assertEqual(on_but_noop['merged_labels'], 0)
+
+    def test_default_two_actually_merges_the_pair(self):
+        src, labels, palette = self._fixture()
+        off = mosaic_draft(src, self.dir / 'off2', from_labels=labels, palette=palette, merge_colors=0)
+        on = mosaic_draft(src, self.dir / 'on2', from_labels=labels, palette=palette, merge_colors=2)
+        self.assertEqual(on['merged_labels'], 1)
+        self.assertNotEqual((self.dir / 'off2/candidate.svg').read_bytes(),
+                            (self.dir / 'on2/candidate.svg').read_bytes())
 
 
 if __name__=='__main__': unittest.main()
