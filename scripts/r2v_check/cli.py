@@ -57,7 +57,8 @@ def _check_parser() -> _Parser:
                         help='reference raster (PNG, JPEG, or WebP)')
     parser.add_argument('--renderer', choices=('auto', 'chromium', 'cairosvg', 'resvg'),
                         default='auto',
-                        help='auto tries chromium then cairosvg; resvg is a stub')
+                        help=('auto tries chromium then cairosvg; resvg runs '
+                              'only after its self-test passes on this host'))
     parser.add_argument('--report', default='r2v-check.json',
                         help='report path (default: r2v-check.json)')
     parser.add_argument('--artifacts', default=None,
@@ -90,8 +91,8 @@ def _renderers(argv) -> int:
     parser.parse_args(argv)
     _emit({
         'renderers': [probe.as_dict() for probe in probe_all()],
-        'note': ('Capabilities are measured per host. The resvg adapter is a '
-                 'stub and stays disabled until measured.'),
+        'note': ('Capabilities are measured per host. A resvg build is usable '
+                 'only when its self-test passes and verified is true.'),
     })
     return 0
 

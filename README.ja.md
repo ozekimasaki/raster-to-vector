@@ -42,7 +42,7 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements-render.txt
 ```
 
-Chromium が別場所なら `CHROMIUM_PATH`。
+Chromium が別場所なら `CHROMIUM_PATH`。resvg は任意で、`brew install resvg` で導入するか `RESVG_PATH` をバイナリに向けます。
 
 ## 使い方
 
@@ -75,7 +75,7 @@ r2v-check renderers
 
 **閾値を渡さない限り合否は判定しない。** 判定は indeterminate、終了コードは 2 です。終了コードは 0 合格、1 不合格、2 判定不能、64 使い方の誤りです。合格は、指定した閾値をすべて満たしたという意味に限られ、一般的な品質保証ではありません。
 
-`renderers` は各アダプタを probe します。`verified: false` のアダプタを認定に使ってはいけません。`resvg` は実機で能力を測るまでのスタブで、CairoSVG は `plus-lighter` を拒否します。
+`renderers` は各アダプタを probe します。`verified: false` のアダプタを認定に使ってはいけません。resvg は、ホスト上で基本ピクセルの自己試験が期待どおり通ったときだけ有効になります。probe はそのビルドが `plus-lighter` に対応するかも実測します。古い、またはビルド不良のバイナリは未検証のまま理由を返します。CairoSVG は `plus-lighter` を拒否します。
 
 ## テスト稼働
 

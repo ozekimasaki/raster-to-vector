@@ -42,7 +42,7 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements-render.txt
 ```
 
-Chromium 在其他位置时设置 `CHROMIUM_PATH`。
+Chromium 在其他位置时设置 `CHROMIUM_PATH`。resvg 为可选，可用 `brew install resvg` 安装，或用 `RESVG_PATH` 指向可执行文件。
 
 ## 用法
 
@@ -75,7 +75,7 @@ r2v-check renderers
 
 **未提供任何阈值时不会判定合格与否**：结果为 indeterminate，退出码为 2。退出码：0 合格、1 不合格、2 无法判定、64 用法错误。合格仅表示所有给定阈值均满足，并不构成一般性的质量保证。
 
-`renderers` 会探测各适配器。`verified: false` 的适配器不得用于认证；`resvg` 在本机实测其能力之前只是桩，CairoSVG 会拒绝 `plus-lighter`。
+`renderers` 会探测各适配器。`verified: false` 的适配器不得用于认证。resvg 仅在本机自检重现预期基本像素后才会启用；探测还会实测该构建是否支持 `plus-lighter`。旧版或构建不良的二进制将保持未验证并返回原因。CairoSVG 会拒绝 `plus-lighter`。
 
 ## 测试运行
 

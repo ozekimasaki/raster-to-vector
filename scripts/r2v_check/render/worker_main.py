@@ -27,7 +27,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='r2v_check.render.worker_main')
     parser.add_argument('svg')
     parser.add_argument('--out', required=True)
-    parser.add_argument('--renderer', choices=('chromium', 'cairosvg'), required=True)
+    parser.add_argument('--renderer', choices=('chromium', 'cairosvg', 'resvg'), required=True)
     parser.add_argument('--scale', type=float, default=1.)
     parser.add_argument('--phase', type=float, nargs=2, default=(0., 0.))
     parser.add_argument('--background', choices=_BACKGROUNDS, default='transparent')
