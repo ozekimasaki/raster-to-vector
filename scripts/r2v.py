@@ -111,27 +111,9 @@ def main(argv=None):
             emit(result)
             return 0 if result.get('candidate_exists') else 3
         elif args.command == 'check':
-            out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
-            info, root = inspect(args.svg)
-            result = {'overall': 'indeterminate', 'svg': info, 'visual_review': 'indeterminate',
-                      'topology': 'indeterminate', 'geometry_certificate': 'indeterminate',
-                      'stopping_reason': 'measurement_complete_no_fidelity_threshold', 'revision_history': []}
-            if root is None:
-                result['overall'] = 'failed'; result['stopping_reason'] = 'SVG_rejected'
-                save_json(out/'report.json', result); emit(result); return 2
-            try:
-                im, meta = load_image(args.source, args.frame); result['source'] = meta
-                if abs(im.width-info['width']) > 1e-6 or abs(im.height-info['height']) > 1e-6:
-                    raise ValueError('SVG canvas must match normalized source dimensions; no implicit resizing')
-                result['render'] = render(args.svg, out/'render', args.renderer)
-                result['comparison'] = compare(args.source, out/'render/render.png', out/'comparison', args.frame)
-                shutil.copy2(out/'render/render.png', out/'preview.png')
-                shutil.copy2(out/'comparison/comparison.png', out/'comparison.png')
-            except Exception as exc:
-                result['stopping_reason'] = 'validation_incomplete'; result['error'] = str(exc)
-                save_json(out/'report.json', result); emit(result)
-                return 2 if isinstance(exc, (ValueError, OSError)) else 3
-            save_json(out/'report.json', result)
+            from r2v_check.api import run_check
+            result, code = run_check(args.svg, args.source, args.out, args.frame, args.renderer)
+            emit(result); return code
         else: raise ValueError('Unknown command')
         emit(result); return 0
     except (ValueError, OSError) as exc:

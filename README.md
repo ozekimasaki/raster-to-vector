@@ -60,6 +60,23 @@ python "SKILL_ROOT/scripts/r2v.py" check "input.png" --svg "result.svg" --out "w
 
 [SKILL.md](SKILL.md) / [runtime and CLI](references/runtime-and-cli.md)
 
+## Standalone verifier
+
+`r2v-check` measures one SVG against one reference raster without the Skill wrapper.
+
+```text
+pipx install "r2v-check[chromium] @ git+https://github.com/ozekimasaki/raster-to-vector.git"
+pipx run --spec playwright playwright install chromium
+
+r2v-check result.svg --against input.png --report report.json
+r2v-check result.svg --against input.png --max-mae 0.01 --min-iou 0.99 --report report.json
+r2v-check renderers
+```
+
+**Without a threshold, the verdict is indeterminate and the exit code is 2. The tool never infers pass/fail.** Exit codes: 0 passed, 1 failed, 2 indeterminate, 64 usage error. A passed verdict means only that every supplied threshold held; it is not a general quality certificate.
+
+`renderers` probes each adapter. An adapter reporting `verified: false` must not be used for certification; `resvg` is a stub until its capabilities are measured on the host, and CairoSVG refuses `plus-lighter`.
+
 ## Test run
 
 2026-09-08. Flat illustration, 1024×1024, Chromium 152. Rows: white / black / color. Columns: original / SVG / 4× difference.
@@ -87,6 +104,8 @@ No redistribution rights are granted for the input clip art.
 | `references/` | Workflow, geometry, coverage, SVG, quality contract, CLI, mosaic-draft |
 | `references/originals/` | CFV-X / WVR 1 / WVR 2 source copies |
 | `scripts/` | Measurement and inspection CLI |
+| `scripts/r2v_check/` | Standalone `r2v-check` package |
+| `pyproject.toml` | Packaging for pipx-from-git |
 | `vendor/cfvx/` | CFV-X draft path |
 | `examples/` | Sidecar template, negative SVGs, experiments |
 | `tests/` | Unit / acceptance tests and validation records |
