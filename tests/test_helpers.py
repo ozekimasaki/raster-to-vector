@@ -389,6 +389,29 @@ class PaletteAllocation(unittest.TestCase):
             gap = np.abs(palette - np.array(color)).max(axis=1).min()
             self.assertLessEqual(int(gap), 12, f'{color} lost, nearest palette gap {gap}')
 
+    def test_accent_sharing_a_hue_with_a_dominant_colour_survives(self):
+        # A mid-blue accent under a dominant pale-blue sky sits in the same
+        # 30-degree hue bin; a family median goes to the sky and the accent is
+        # lost. The floor must rank colours the median cut misses, not bins.
+        rng = np.random.default_rng(11)
+        h = w = 240
+        base = np.empty((h, w, 3), np.float64)
+        base[:, :180] = (190, 215, 245)
+        base[:, 180:] = (128, 128, 128)
+        cols = np.indices((h, w))[1]
+        base[(np.indices((h, w))[0] % 3 == 0) & (cols < 180)] = (176, 205, 240)
+        base += rng.integers(-3, 4, (h, w, 3))
+        bow = (80, 140, 200)
+        base[90:122, 40:72] = bow                       # 1024 px accent
+        arr = np.zeros((h, w, 4), np.uint8)
+        arr[:, :, :3] = np.clip(np.rint(base), 0, 255).astype(np.uint8)
+        arr[:, :, 3] = 255
+        src = self._png_from(arr, 'shared-hue.png')
+        meta = propose(src, self.dir / 'pal6', 22)
+        palette = np.array(meta['palette_rgb'], np.int32)
+        gap = np.abs(palette - np.array(bow)).max(axis=1).min()
+        self.assertLessEqual(int(gap), 12, f'bow lost to the sky, nearest palette gap {gap}')
+
     def _png_from(self, arr, name):
         p = self.dir / name
         Image.fromarray(arr).save(p)

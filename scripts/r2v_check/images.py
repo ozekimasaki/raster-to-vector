@@ -99,6 +99,7 @@ def _median_cut_palette(sampled, n_colors):
 
 SATURATION_STRATUM_MIN = 48
 HUE_BIN_COUNT = 12
+RESIDUAL_MIN_DISTANCE = 32
 
 
 def _hue_degrees(rgb):
@@ -118,18 +119,30 @@ def _hue_degrees(rgb):
     return (hue * 60.0) % 360.0
 
 
-def _vivid_hue_floor(pixels, max_slots):
-    """Reserve one slot per populated hue family, ranked by area x saturation.
+def _vivid_hue_floor(pixels, max_slots, base=None):
+    """Reserve one slot per hue family the base palette cannot reach.
 
     Volume-proportional median cut answers "which colours occupy the most
     pixels", so a small strong accent inside a large saturated family (brown
-    hair, skin) loses every slot. Hue bins with at least ``floor`` samples are
-    ranked by sample count times mean saturation -- area and chroma together --
-    and the top ``max_slots`` keep a representative median colour. The
-    remaining vivid slots still go through median cut.
+    hair, skin) loses every slot. Binning by hue alone is not enough: an accent
+    can share a hue with a dominant colour (a mid-blue bow under a pale-blue
+    sky) and the family median goes to the dominant one. So first keep only
+    pixels whose max-channel distance to every colour already proposed by the
+    median cut exceeds ``RESIDUAL_MIN_DISTANCE``; those are what the palette is
+    missing. They are binned by hue, ranked by sample count times mean
+    saturation, and the top ``max_slots`` families keep a median colour.
     """
     if max_slots <= 0 or len(pixels) == 0:
         return np.empty((0, 3), dtype=np.uint8)
+    if base is not None and len(base):
+        dist = np.empty(len(pixels), dtype=np.float32)
+        ref = base.astype(np.float32)
+        for start in range(0, len(pixels), 4096):
+            v = pixels[start:start + 4096].astype(np.float32)
+            dist[start:start + len(v)] = np.abs(v[:, None, :] - ref[None, :, :]).max(axis=2).min(axis=1)
+        pixels = pixels[dist > RESIDUAL_MIN_DISTANCE]
+        if len(pixels) == 0:
+            return np.empty((0, 3), dtype=np.uint8)
     rgb = pixels.astype(np.float64)
     sat = rgb.max(axis=1) - rgb.min(axis=1)
     bins = (_hue_degrees(rgb) // (360.0 / HUE_BIN_COUNT)).astype(int) % HUE_BIN_COUNT
@@ -168,12 +181,14 @@ def propose(path, out, colors, frame=None):
         if colors >= 8 and int(vivid.sum()) >= 64 and int((~vivid).sum()) >= 64:
             n_vivid = max(4, min(colors - 4, int(np.ceil(colors * 0.35))))
             vivid_pixels = sampled[vivid]
-            floor = _vivid_hue_floor(vivid_pixels, n_vivid // 2)
+            nonvivid_cut = _median_cut_palette(sampled[~vivid], colors - n_vivid)
+            base = np.vstack([_median_cut_palette(vivid_pixels, n_vivid), nonvivid_cut])
+            floor = _vivid_hue_floor(vivid_pixels, n_vivid // 2, base=base)
             parts = [floor] if len(floor) else []
             remaining = n_vivid - len(floor)
             if remaining > 0:
                 parts.append(_median_cut_palette(vivid_pixels, remaining))
-            palette = np.vstack(parts + [_median_cut_palette(sampled[~vivid], colors - n_vivid)])
+            palette = np.vstack(parts + [nonvivid_cut])
             quantizer = 'stratified_saturation_hue_floor'
             meta['palette_reserved_hues'] = int(len(floor))
         else:
