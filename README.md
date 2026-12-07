@@ -42,7 +42,7 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements-render.txt
 ```
 
-If Chromium is elsewhere, set `CHROMIUM_PATH`.
+If Chromium is elsewhere, set `CHROMIUM_PATH`. resvg is optional; install it (`brew install resvg`) or point `RESVG_PATH` at the binary.
 
 ## Usage
 
@@ -75,7 +75,7 @@ r2v-check renderers
 
 **Without a threshold, the verdict is indeterminate and the exit code is 2. The tool never infers pass/fail.** Exit codes: 0 passed, 1 failed, 2 indeterminate, 64 usage error. A passed verdict means only that every supplied threshold held; it is not a general quality certificate.
 
-`renderers` probes each adapter. An adapter reporting `verified: false` must not be used for certification; `resvg` is a stub until its capabilities are measured on the host, and CairoSVG refuses `plus-lighter`.
+`renderers` probes each adapter. An adapter reporting `verified: false` must not be used for certification. resvg is enabled only when a self-test reproduces the expected basic pixels on this host; the probe also measures whether the build supports `plus-lighter`. An older or misbuilt binary stays unverified and reports the reason. CairoSVG refuses `plus-lighter`.
 
 ## Test run
 

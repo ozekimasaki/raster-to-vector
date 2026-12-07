@@ -5,6 +5,7 @@ import importlib.util
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -40,7 +41,7 @@ def render_worker(svg, out, renderer, scale=1., phase=(0.,0.), background='trans
     if w*h > 25_000_000 or max(w,h) > 8192: raise ValueError('Output exceeds rendering limits')
     colors = {'transparent': None, 'white': '#ffffff', 'black': '#000000', 'color': '#4b87c5'}
     if background not in colors: raise ValueError('Unknown background')
-    if renderer == 'cairosvg' and route != 'inline': raise ValueError('img route requires Chromium')
+    if renderer in ('cairosvg', 'resvg') and route != 'inline': raise ValueError('img route requires Chromium')
     if renderer == 'cairosvg' and info['plus_lighter']:
         raise RuntimeError('plus-lighter cannot be verified by the CairoSVG route; use Chromium')
     outer = ET.Element(f'{{{NS}}}svg', {'width': str(w), 'height': str(h), 'viewBox': f'0 0 {w} {h}'})
@@ -74,6 +75,21 @@ def render_worker(svg, out, renderer, scale=1., phase=(0.,0.), background='trans
         PNGSurface.convert(bytestring=safe, write_to=str(out/'render.png'), output_width=w, output_height=h,
                            unsafe=False, url_fetcher=deny)
         version = cairosvg.__version__
+    elif renderer == 'resvg':
+        executable = os.environ.get('RESVG_PATH') or shutil.which('resvg')
+        if not executable: raise ValueError('resvg executable not found; install resvg or set RESVG_PATH')
+        wrapper = out/'wrapper.svg'; wrapper.write_bytes(safe)
+        try:
+            run = subprocess.run([executable, '--zoom', '1', str(wrapper), str(out/'render.png')],
+                                 capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError('resvg exceeded 30 second budget') from None
+        if run.returncode != 0:
+            raise RuntimeError('resvg failed: ' + ((run.stderr or run.stdout or '')[-2000:] or f'exit {run.returncode}'))
+        wrapper.unlink(missing_ok=True)
+        probe = subprocess.run([executable, '-V'], capture_output=True, text=True, timeout=10)
+        lines = (probe.stdout or '').strip().splitlines()
+        version = lines[-1] if probe.returncode == 0 and lines else 'unknown'
     else: raise ValueError('Unknown renderer')
     meta = {'status': 'passed', 'renderer': renderer, 'version': version, 'svg_sha256': info['svg_sha256'],
             'scale': scale, 'phase_device_px': list(phase), 'background': background, 'route': route,

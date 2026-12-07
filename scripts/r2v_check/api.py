@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 from .images import compare, load_image, save_json
-from .render import RendererNotEnabled, get_adapter
+from .render import get_adapter
 from .svg import inspect
 
 SCHEMA = 'r2v-check.report/1'
@@ -135,13 +135,20 @@ def verify(svg, against, *, artifacts, renderer='auto', frame=None,
     render_dir = artifacts / 'render'
     comparison_dir = artifacts / 'comparison'
 
+    probe = None
     if renderer == 'resvg':
         probe = get_adapter('resvg').probe()
         report['renderer'] = probe.as_dict()
-        report['reasons'].append(
-            'renderer_unverified: resvg is a stub on this host; '
-            'rendering stays disabled until capabilities are measured')
-        return report, 2
+        if not probe.verified:
+            code = 'renderer_unavailable' if not probe.available else 'renderer_unverified'
+            report['reasons'].append(
+                f'{code}: {probe.reason or "resvg self-test did not pass"}')
+            return report, 2
+        if info.get('plus_lighter') and not probe.capabilities.plus_lighter:
+            report['reasons'].append(
+                'renderer_unsupported: this resvg build did not reproduce '
+                'plus-lighter in the self-test')
+            return report, 2
 
     try:
         from r2v_lib.render import render
@@ -159,6 +166,8 @@ def verify(svg, against, *, artifacts, renderer='auto', frame=None,
         'version': meta.get('version'),
         'failed_attempts': meta.get('failed_attempts', []),
     }
+    if probe is not None:
+        report['renderer']['capabilities'] = probe.capabilities.as_dict()
 
     try:
         comparison = compare(against, render_dir / 'render.png', comparison_dir, frame)
