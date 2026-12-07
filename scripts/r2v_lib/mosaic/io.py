@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 from ..images import load_image, propose, save_json
-from .clean import despeckle_labels, isolated_fraction
+from .clean import despeckle_labels, isolated_fraction, merge_nearby_paints
 from .compose import compose_svg, reversal_pairs_match, shared_boundary_json
 from .faces import area_matches_pixels, build_from_labels, rasterize_faces
 from .fit import DEFAULT_TAU, fit_graph
@@ -58,6 +58,7 @@ def mosaic_draft(
     tolerance: float = DEFAULT_TAU,
     despeckle: int = 0,
     palette=None,
+    merge_colors: int = 2,
 ) -> dict:
     if mode not in ('pixel', 'polygon', 'curve'):
         raise ValueError('mode must be pixel, polygon, or curve')
@@ -67,6 +68,8 @@ def mosaic_draft(
         raise ValueError('--tolerance must be in (0, 10]')
     if not 0 <= int(despeckle) <= 8:
         raise ValueError('--despeckle must be in [0, 8]')
+    if not 0 <= int(merge_colors) <= 32:
+        raise ValueError('--merge-colors must be in [0, 32]')
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     im, meta = load_image(source, frame)
@@ -114,6 +117,10 @@ def mosaic_draft(
         used = set(np.unique(labels).tolist())
         paints = {rid: p for rid, p in paints.items() if rid in used}
 
+    merge_info = {'groups': len(paints), 'labels_merged': 0, 'pixels_removed': 0}
+    if int(merge_colors) > 0:
+        labels, paints, merge_info = merge_nearby_paints(labels, paints, int(merge_colors))
+
     graph, faces = build_from_labels(labels)
     fitted = fit_graph(graph, mode, float(tolerance))
     curve_fallback = mode == 'curve' and any(item.backend != 'curve' for item in fitted)
@@ -143,6 +150,10 @@ def mosaic_draft(
     if int(despeckle) > 0:
         limitations.append('despeckle removes isolated-pixel speckle; pixels in 1px strokes keep >=2 same-label neighbors and survive; N>=3 can erode diagonal single-pixel strokes')
         limitations.append('despeckle never relabels transparent (OUTSIDE) cells nor relabels a cell to transparent; speckles fully surrounded by transparency survive')
+    if int(merge_colors) > 0:
+        limitations.append(
+            f'palette paints within {int(merge_colors)}/255 per RGB channel are merged before tracing; '
+            'the group keeps its dominant member colour, so no new colours are introduced')
 
     hints = []
     if not int(despeckle) and speckle_frac > 0.003:
@@ -159,6 +170,10 @@ def mosaic_draft(
         'tolerance': float(tolerance),
         'despeckle': int(despeckle),
         'despeckled_pixels': despeckled_px,
+        'merge_colors': int(merge_colors),
+        'merged_color_groups': merge_info['groups'],
+        'merged_labels': merge_info['labels_merged'],
+        'merged_pixels': merge_info['pixels_removed'],
         'isolated_speckle_pixels': speckle_px,
         'isolated_speckle_fraction': speckle_frac,
         'width': graph.width,

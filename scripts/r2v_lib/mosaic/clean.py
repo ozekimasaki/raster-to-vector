@@ -79,6 +79,75 @@ def _modal_neighbor(padded: np.ndarray, mask: np.ndarray, h: int, w: int,
     return out
 
 
+def merge_nearby_paints(labels: np.ndarray, paints: dict, max_delta: int = 0) -> tuple[np.ndarray, dict, dict]:
+    """Collapse labels whose paint colours are visually the same.
+
+    Quantisation can emit several palette entries for one perceived colour
+    (e.g. six browns within 1/255). Each pair of such labels becomes a visible
+    crack line and a separate face, even though the fill looks uniform, so a
+    flat area shatters into thousands of one-pixel parts.
+
+    A label joins the first group (by ascending id) whose *leader* paint is
+    within ``max_delta`` on every RGB channel and has the same alpha;
+    otherwise it starts a group. Comparing against the leader rather than the
+    previous member bounds the colour drift of a group by ``max_delta``
+    instead of letting a chain drift arbitrarily. The group keeps the paint
+    and id of its pixel-dominant member, so no new colours are introduced and
+    the output palette is a subset of the input palette.
+
+    Returns ``(labels, paints, info)``; ``max_delta <= 0`` is a no-op.
+    """
+    labels = np.asarray(labels)
+    if max_delta <= 0 or len(paints) < 2:
+        return labels, paints, {'groups': len(paints), 'labels_merged': 0, 'pixels_removed': 0}
+    present = {}
+    for rid in paints:
+        rid = int(rid)
+        if rid == OUTSIDE:
+            continue
+        count = int((labels == rid).sum())
+        if count:
+            present[rid] = count
+    if len(present) < 2:
+        return labels, paints, {'groups': len(present), 'labels_merged': 0, 'pixels_removed': 0}
+
+    groups: list[list[int]] = []
+    leaders: list[tuple] = []
+    for rid in sorted(present):
+        colour = paints[rid]
+        rgb = tuple(int(c) for c in colour[:3])
+        alpha = int(colour[3]) if len(colour) > 3 else 255
+        joined = False
+        for gi, leader in enumerate(leaders):
+            if leader[3] == alpha and max(abs(a - b) for a, b in zip(rgb, leader[:3])) <= max_delta:
+                groups[gi].append(rid)
+                joined = True
+                break
+        if not joined:
+            groups.append([rid])
+            leaders.append((rgb[0], rgb[1], rgb[2], alpha))
+
+    remap = np.arange(int(labels.max()) + 1, dtype=labels.dtype) if labels.size else np.arange(0)
+    out_paints = dict(paints)
+    merged_labels = 0
+    moved_px = 0
+    for members in groups:
+        if len(members) == 1:
+            continue
+        dominant = max(members, key=lambda rid: (present[rid], -rid))
+        for rid in members:
+            if rid != dominant:
+                remap[rid] = dominant
+                out_paints.pop(rid, None)
+                merged_labels += 1
+                moved_px += present[rid]
+    if not merged_labels:
+        return labels, paints, {'groups': len(groups), 'labels_merged': 0, 'pixels_removed': 0}
+    merged = np.where(labels >= 0, remap[np.clip(labels, 0, None)], labels)
+    return merged, out_paints, {'groups': len(groups), 'labels_merged': merged_labels,
+                                'pixels_removed': moved_px}
+
+
 def despeckle_labels(labels: np.ndarray, min_neighbors: int = 2, max_passes: int = 4) -> tuple[np.ndarray, int]:
     """Reassign weak, unanchored pixels to the modal neighbor label,
     iterating to a fixpoint (bounded). OUTSIDE cells and votes are frozen."""

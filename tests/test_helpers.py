@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT/'scripts'))
 import numpy as np
 from PIL import Image, ImageCms
 from r2v_lib.images import analyze, compare, load_image, propose
+from r2v_lib.mosaic.clean import merge_nearby_paints
 from r2v_lib.mosaic.compose import compose_svg, reversal_pairs_match, shared_boundary_json, shared_coord_text
 from r2v_lib.mosaic.faces import area_matches_pixels, build_from_labels, rasterize_faces
 from r2v_lib.mosaic.fit import fit_graph, oriented
@@ -310,6 +311,43 @@ class Mosaic(unittest.TestCase):
         path.write_text(svg, encoding='utf-8')
         self.assertEqual(inspect(str(path))[0]['status'], 'passed')
         temp.cleanup()
+
+
+class MergeNearbyPaints(unittest.TestCase):
+    """Quantiser near-duplicates collapse to one face without new colours."""
+
+    def test_zero_delta_is_noop(self):
+        labels = np.array([[0, 0, 1], [0, -1, 1]], dtype=np.int32)
+        paints = {0: (10, 20, 30, 255), 1: (11, 20, 30, 255)}
+        out, out_paints, info = merge_nearby_paints(labels, paints, 0)
+        np.testing.assert_array_equal(out, labels)
+        self.assertEqual(out_paints, paints)
+        self.assertEqual(info['labels_merged'], 0)
+
+    def test_dominant_member_keeps_its_paint_and_outside_survives(self):
+        labels = np.array([[0, 0, 0], [0, 1, -1], [2, 1, -1]], dtype=np.int32)
+        paints = {0: (10, 20, 30, 255), 1: (12, 21, 30, 255), 2: (100, 100, 100, 255)}
+        out, out_paints, info = merge_nearby_paints(labels, paints, 2)
+        self.assertEqual(out[1, 1], 0)           # 1 -> dominant 0
+        self.assertEqual(out[2, 0], 2)           # far colour untouched
+        self.assertEqual(out[1, 2], -1)          # OUTSIDE untouched
+        self.assertEqual(out_paints, {0: (10, 20, 30, 255), 2: (100, 100, 100, 255)})
+        self.assertEqual(info['labels_merged'], 1)
+        self.assertEqual(info['pixels_removed'], 2)
+
+    def test_group_is_bounded_by_leader_not_chain(self):
+        labels = np.array([[0, 1, 2]], dtype=np.int32)
+        paints = {0: (0, 0, 0, 255), 1: (2, 0, 0, 255), 2: (4, 0, 0, 255)}
+        out, _, info = merge_nearby_paints(labels, paints, 2)
+        self.assertEqual(out.tolist(), [[0, 0, 2]])  # 2 is 4 away from leader 0
+        self.assertEqual(info['labels_merged'], 1)
+
+    def test_alpha_mismatch_is_not_merged(self):
+        labels = np.array([[0, 1]], dtype=np.int32)
+        paints = {0: (10, 10, 10, 255), 1: (10, 10, 10, 128)}
+        out, _, info = merge_nearby_paints(labels, paints, 5)
+        self.assertEqual(out.tolist(), [[0, 1]])
+        self.assertEqual(info['labels_merged'], 0)
 
 
 if __name__=='__main__': unittest.main()
