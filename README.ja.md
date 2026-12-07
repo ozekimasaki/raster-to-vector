@@ -60,6 +60,23 @@ python "SKILL_ROOT/scripts/r2v.py" check "input.png" --svg "result.svg" --out "w
 
 [SKILL.md](SKILL.md) / [実行環境とCLI](references/runtime-and-cli.md)
 
+## 単体検証ツール
+
+`r2v-check` は Skill を介さず、SVG 1枚と参照ラスタ1枚を比較します。
+
+```text
+pipx install "r2v-check[chromium] @ git+https://github.com/ozekimasaki/raster-to-vector.git"
+pipx run --spec playwright playwright install chromium
+
+r2v-check result.svg --against input.png --report report.json
+r2v-check result.svg --against input.png --max-mae 0.01 --min-iou 0.99 --report report.json
+r2v-check renderers
+```
+
+**閾値を渡さない限り合否は判定しない。** 判定は indeterminate、終了コードは 2 です。終了コードは 0 合格、1 不合格、2 判定不能、64 使い方の誤りです。合格は、指定した閾値をすべて満たしたという意味に限られ、一般的な品質保証ではありません。
+
+`renderers` は各アダプタを probe します。`verified: false` のアダプタを認定に使ってはいけません。`resvg` は実機で能力を測るまでのスタブで、CairoSVG は `plus-lighter` を拒否します。
+
 ## テスト稼働
 
 2026-09-08。フラットイラスト、1024×1024、Chromium 152。行: 白・黒・有彩色。列: 原画像・SVG・4倍差分。
@@ -87,6 +104,8 @@ python "SKILL_ROOT/scripts/r2v.py" check "input.png" --svg "result.svg" --out "w
 | `references/` | 作業手順、幾何、被覆、SVG、品質契約、CLI、mosaic-draft |
 | `references/originals/` | CFV-X / WVR 1 / WVR 2 の原文コピー |
 | `scripts/` | 測定・検査 CLI |
+| `scripts/r2v_check/` | 単体検証パッケージ `r2v-check` |
+| `pyproject.toml` | pipx-from-git 用のパッケージ定義 |
 | `vendor/cfvx/` | CFV-X ドラフト経路 |
 | `examples/` | sidecar テンプレート、負例 SVG、実験コード |
 | `tests/` | 単体・受け入れ試験と検証記録 |

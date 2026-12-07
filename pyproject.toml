@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "r2v-check"
+version = "0.1.0"
+description = "Raster-to-vector fidelity measurement: SVG against a reference raster"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-only" }
+dependencies = [
+    "numpy>=1.26,<3",
+    "Pillow>=10.4,<13",
+]
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics",
+]
+
+[project.optional-dependencies]
+chromium = ["playwright>=1.57,<2"]
+cairosvg = ["CairoSVG>=2.8.2,<3"]
+
+[project.scripts]
+r2v-check = "r2v_check.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "scripts" }
+license-files = ["LICENSE"]
+packages = ["r2v_check", "r2v_check.render", "r2v_lib"]

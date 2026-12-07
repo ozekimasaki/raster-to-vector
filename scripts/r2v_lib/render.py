@@ -89,12 +89,14 @@ def render(svg, out, renderer='auto', scale=1., phase=(0.,0.), background='trans
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     names = ['chromium', 'cairosvg'] if renderer == 'auto' else [renderer]
     attempts = []
-    cli = Path(__file__).resolve().parents[1] / 'r2v.py'
+    root_dir = str(Path(__file__).resolve().parents[1])
+    env = dict(os.environ)
+    env['PYTHONPATH'] = root_dir + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
     for name in names:
-        command = [sys.executable, str(cli), '_render-worker', str(Path(svg).resolve()), '--out', str(out.resolve()),
+        command = [sys.executable, '-m', 'r2v_check.render.worker_main', str(Path(svg).resolve()), '--out', str(out.resolve()),
                    '--renderer', name, '--scale', str(scale), '--phase', *map(str,phase), '--background', background, '--route', route]
         try:
-            run = run_bounded(command, timeout=45)
+            run = run_bounded(command, timeout=45, env=env)
             if run.returncode == 0:
                 meta = json.loads(run.stdout); meta['failed_attempts'] = attempts
                 save_json(out/'render.json', meta); return meta
